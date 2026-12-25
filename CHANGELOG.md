@@ -5,6 +5,11 @@
 **HeadeRSS** — FreshRSS on your wrist: browse your feed tree, read
 articles full-screen, mark read, star favourites, highlight words.
 
+**v0.4.0**
+- Pebble Round support: menus, dialogs and the article reader now fit
+  the circular screen on Round watches
+- Fixed the Pebble Time 2 crash when refreshing feeds
+
 **v0.3.45**
 - New: Miniflux support — pick your server type in the phone
   settings: FreshRSS (default) or Miniflux's Google Reader API
@@ -54,6 +59,21 @@ articles full-screen, mark read, star favourites, highlight words.
 - Star favourites, unread-only mode, auto-mark-read, per-feed
   mark-all-read
 - Highlight words survive reinstalls
+
+## 0.4.0
+
+- **Pebble Round support.** The main feed menu, folder menus, sub-menu,
+  mode/context menus, dialogs, splash screen, and article reader now
+  derive their layout from the screen bounds and stay inside the circular
+  bezel on chalk (180×180) and gabbro (260×260). Row-aware side insets
+  keep outer rows readable, the reader uses a compact right-side
+  indicator strip, and dialogs use narrower copy on the smaller round
+  display. Rectangular watches keep their existing layout.
+- **Fixed the Pebble Time 2 / emery refresh fault.** The result dialog
+  now copies its text out of the AppMessage stack buffer before the next
+  tree message can reuse it, and the phone waits for the ResultCode ack
+  before streaming tree nodes, so a fresh Refresh no longer faults during
+  the tree update.
 
 ## 0.3.45
 
