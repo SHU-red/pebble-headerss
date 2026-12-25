@@ -1,4 +1,8 @@
 #!/bin/bash
+# LEGACY: pebble-tool 5.5.0 pypkjs allows private/local hosts by default
+# (block_private_addresses=False), so this patch is not needed for current
+# emulator builds. Only run it if an older pebble-tool rejects LAN URLs.
+#
 # Apply the local pypkjs fixes that make the Pebble emulator's JavaScript
 # runtime able to fetch from a FreshRSS instance on the local network.
 #

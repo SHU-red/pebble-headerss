@@ -36,7 +36,9 @@
 // never needs to hold more than a page ahead anyway.
 #define MAX_ARTICLES 60
 #elif defined(PBL_PLATFORM_GABBRO)
-#define MAX_ARTICLES 60
+// Round layout code pushed the 60-slot ring past the uint16 virtual-size
+// limit on gabbro; 56 restores the same headroom the 64 KB class keeps.
+#define MAX_ARTICLES 56
 #else
 // 56 on the 64 KB class: keeps heap free above ~9 KB so app_message buffers
 // (inbox 4096 + outbox 1024) and the window stack still fit at runtime.

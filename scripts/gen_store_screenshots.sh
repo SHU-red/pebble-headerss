@@ -9,7 +9,13 @@
 #    a LAN FreshRSS server)
 #  - the phone-side config set once in the Pebble app for the emulator
 #    (FreshRSS URL / user / API token), otherwise the app shows
-#    "No feeds yet" or the "Set server in phone settings" dialog
+#    "No feeds yet" or the "Set server in phone settings" dialog.
+#    For headless runs use scripts/seed_emulator_config.py + the mock server.
+#
+# WARNING: `pebble screenshot --all-platforms` captures immediately after
+# install (no wait for the first fetch) unless the local pebble-tool has been
+# modified. Use the manual per-platform launch + Refresh + screenshot flow for
+# populated store shots, or update this script per platform.
 #
 # Run from the project root:  scripts/gen_store_screenshots.sh
 set -u

@@ -89,6 +89,12 @@ static bool s_scroll_mode;   // long article: entered by HOLD DOWN, tap then
 static int16_t s_win_w;
 static int16_t s_win_h;
 static int16_t s_view_h; // page height (window minus progress + top bar)
+static int16_t s_content_x;   // left edge of readable page content
+static int16_t s_content_w;   // readable page width
+static int16_t s_content_top; // top of the page viewport
+static int16_t s_sidebar_x;
+static int16_t s_sidebar_y;
+static int16_t s_sidebar_h;
 
 static Window *s_tl_window;
 static Layer *s_root;
@@ -314,8 +320,13 @@ static void progress_update(Layer *layer, GContext *ctx) {
     }
     if (denom > 0) {
       // Cap at the sidebar's left edge: the last article reaches exactly
-      // the accent icon area, never hidden under it.
+      // the accent icon area, never hidden under it. On round the layer
+      // itself is already the safe progress width.
+#if defined(PBL_ROUND)
+      int16_t max_w = b.size.w;
+#else
       int16_t max_w = (int16_t)(b.size.w - SIDEBAR_W);
+#endif
       int16_t w = (int16_t)(pos * max_w / denom);
       if (w < 0) {
         w = 0;
@@ -391,6 +402,11 @@ static GBitmap *s_dither_bitmap;
 static void sidebar_update(Layer *layer, GContext *ctx) {
   GRect b = layer_get_bounds(layer);
   graphics_context_set_fill_color(ctx, s_accent);
+#if defined(PBL_ROUND)
+  // Round: a free-standing pill inside the right safe area instead of a
+  // full-height bar clipped by the bezel.
+  graphics_fill_rect(ctx, b, 9, GCornersAll);
+#else
   graphics_fill_rect(ctx, b, 0, GCornerNone);
 
   // 2 px dithered seam at the inner (left) edge: the accent checkerboards
@@ -405,6 +421,7 @@ static void sidebar_update(Layer *layer, GContext *ctx) {
                                           .size = { 2, b.size.h } });
     graphics_context_set_compositing_mode(ctx, GCompOpAssign);
   }
+#endif
 
   // 2-row clock at the sidebar's very top: hours over minutes, plain black
   // digits on the accent bar — no chip, no border (0.3.35).
@@ -433,7 +450,13 @@ static void sidebar_update(Layer *layer, GContext *ctx) {
     return;
   }
   int16_t cx = b.size.w / 2;
+#if defined(PBL_ROUND)
+  int16_t y = 38;
+  const int16_t icon_gap = 6;
+#else
   int16_t y = SIDEBAR_ICON_TOP(s_win_h);
+  const int16_t icon_gap = SIDEBAR_ICON_GAP;
+#endif
 
   // 1. Favourite: a star — bright chrome-yellow with a black outline when
   // starred (visible on any accent), plain black otherwise.
@@ -449,7 +472,7 @@ static void sidebar_update(Layer *layer, GContext *ctx) {
       gpath_draw_outline(ctx, s_star_path);
     }
   }
-  y += SIDEBAR_STAR_H + SIDEBAR_ICON_GAP;
+  y += SIDEBAR_STAR_H + icon_gap;
 
   // 2. Read/unread: a plain filled white disc when unread; nothing when
   // read (the classic unread-dot idiom — a black disc vanished on dark
@@ -459,7 +482,7 @@ static void sidebar_update(Layer *layer, GContext *ctx) {
     graphics_context_set_fill_color(ctx, GColorWhite);
     graphics_fill_circle(ctx, c, SIDEBAR_DISC_D / 2);
   }
-  y += SIDEBAR_DISC_D + SIDEBAR_ICON_GAP;
+  y += SIDEBAR_DISC_D + icon_gap;
 
   // 3. Match: the badge is always an "M" — accent M on a black rounded
   // chip by default (the chip is the "area" that turns alarm-red when the
@@ -1170,7 +1193,7 @@ static void page_resize(Page *p) {
     body_h += FULL_HINT_H;
   }
   layer_set_frame(p->header, GRect(0, 0, s_win_w, hh));
-  layer_set_frame(p->body, GRect(4, hh + 1, s_win_w - SIDEBAR_W - 8, body_h));
+  layer_set_frame(p->body, GRect(s_content_x, hh + 1, s_content_w, body_h));
   int32_t total = hh + 2 + body_h;
   int16_t old_h = p->content_h;
   if (old_h != total) {
@@ -1340,7 +1363,7 @@ static void body_relayout(Page *p, const char *text) {
   GFont gothic18b = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
   hl_build_layout(&(HlBuildParams){
     .text = text, .base_font = gothic18, .hl_font = gothic18b,
-    .width = (int16_t)(s_win_w - SIDEBAR_W - 8), .max_lines = 0,
+    .width = s_content_w, .max_lines = 0,
     .out = &p->body_layout,
   });
   p->hl_match = layout_has_hl(&p->head_layout) ||
@@ -1568,7 +1591,7 @@ static void header_update(Layer *layer, GContext *ctx) {
     return;
   }
   GFont heading_font = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
-  int16_t text_w = (int16_t)(b.size.w - SIDEBAR_W - 8);
+  int16_t text_w = s_content_w;
   // The feed·time line lives at the header's bottom, above the accent rule;
   // a clamped long title must not draw under it.
   char meta[48];
@@ -1577,16 +1600,16 @@ static void header_update(Layer *layer, GContext *ctx) {
   snprintf(meta, sizeof(meta), "%s · %s", a->feed, t);
   graphics_context_set_text_color(ctx, s_accent);
   graphics_draw_text(ctx, meta, fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                     GRect(4, b.size.h - HEADER_META_H, text_w, 16),
+                     GRect(s_content_x, b.size.h - HEADER_META_H, text_w, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   // The 2 px accent rule under the meta (editorial dateline).
   graphics_context_set_fill_color(ctx, s_accent);
-  graphics_fill_rect(ctx, GRect(4, b.size.h - 3, text_w, 2), 0, GCornerNone);
+  graphics_fill_rect(ctx, GRect(s_content_x, b.size.h - 3, text_w, 2), 0, GCornerNone);
   // The heading: theme_fg (white in dark) bold text, highlighted words on
   // an accent fill with black text. The LAST line's bottom is
   // 2 + head_layout.height = b.size.h - HEADER_META_H + 2; the y_limit
   // guards the meta line below.
-  hl_draw(ctx, a->title, &p->head_layout, 4, 2, heading_font, heading_font,
+  hl_draw(ctx, a->title, &p->head_layout, s_content_x, 2, heading_font, heading_font,
           theme_fg(), s_accent, GColorBlack,
           (int16_t)(b.size.h - HEADER_META_H + 2));
 }
@@ -1609,7 +1632,7 @@ static void page_build(Page *p, int32_t idx) {
   GFont gothic18 = fonts_get_system_font(FONT_KEY_GOTHIC_18);
   GFont gothic18b = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
   GFont gothic24b = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
-  int16_t text_w = (int16_t)(s_win_w - SIDEBAR_W - 8);
+  int16_t text_w = s_content_w;
   hl_build_layout(&(HlBuildParams){
     .text = a->title,
     .base_font = gothic24b,
@@ -1661,7 +1684,7 @@ static void page_build(Page *p, int32_t idx) {
   layer_set_update_proc(p->header, header_update);
   layer_add_child(p->content, p->header);
 
-  p->body = layer_create(GRect(4, 1, s_win_w - SIDEBAR_W - 8, 1));
+  p->body = layer_create(GRect(s_content_x, 1, s_content_w, 1));
   layer_set_update_proc(p->body, body_update);
   layer_add_child(p->content, p->body);
   p->content_h = 1;
@@ -2523,8 +2546,50 @@ static void timeline_window_load(Window *window) {
   GRect bounds = layer_get_bounds(root);
   s_win_w = bounds.size.w;
   s_win_h = bounds.size.h;
-  s_view_h = s_win_h - TOP_BAR_H - PROGRESS_H - DIVIDER_H;
   s_root = root;
+
+#if defined(PBL_ROUND)
+  const int16_t side = (s_win_w * 12 + 50) / 100;
+  const int16_t top_side = side + (s_win_w >= 240 ? 16 : 12);
+  const int16_t round_top = (s_win_w * 13 + 50) / 100;
+  s_content_x = side;
+  s_content_top = (int16_t)(round_top + TOP_BAR_H + DIVIDER_H);
+  s_content_w = (int16_t)(s_win_w - 2 * side - SIDEBAR_W - 4);
+  s_sidebar_x = (int16_t)(s_win_w - side - SIDEBAR_W);
+  s_sidebar_y = (int16_t)((s_win_h - 110) / 2);
+  s_sidebar_h = 110;
+  s_view_h = (int16_t)(s_win_h - top_side - s_content_top);
+  const int16_t progress_x = top_side;
+  const int16_t progress_y = round_top - PROGRESS_H;
+  const int16_t progress_w = (int16_t)(s_win_w - 2 * top_side);
+  const int16_t top_x = top_side;
+  const int16_t top_y = round_top;
+  const int16_t top_w = (int16_t)(s_win_w - 2 * top_side);
+  const int16_t divider_x = top_side;
+  const int16_t divider_y = (int16_t)(round_top + TOP_BAR_H);
+  const int16_t divider_w = (int16_t)(s_win_w - 2 * top_side);
+  const int16_t status_x = side;
+  const int16_t status_w = (int16_t)(s_win_w - 2 * side);
+#else
+  s_content_x = 4;
+  s_content_w = (int16_t)(s_win_w - SIDEBAR_W - 8);
+  s_content_top = PROGRESS_H + TOP_BAR_H + DIVIDER_H;
+  s_view_h = (int16_t)(s_win_h - s_content_top);
+  s_sidebar_x = (int16_t)(s_win_w - SIDEBAR_W);
+  s_sidebar_y = 0;
+  s_sidebar_h = s_win_h;
+  const int16_t progress_x = 0;
+  const int16_t progress_y = 0;
+  const int16_t progress_w = s_win_w;
+  const int16_t top_x = 4;
+  const int16_t top_y = PROGRESS_H;
+  const int16_t top_w = s_content_w;
+  const int16_t divider_x = 0;
+  const int16_t divider_y = TOP_BAR_H + PROGRESS_H;
+  const int16_t divider_w = s_win_w;
+  const int16_t status_x = 8;
+  const int16_t status_w = (int16_t)(s_win_w - 16);
+#endif
 
   window_set_background_color(window, theme_bg());
 
@@ -2537,19 +2602,19 @@ static void timeline_window_load(Window *window) {
   s_pages[1].idx = -1;
 
   // Black top bar with the stream name in accent (y = 2..2 + TOP_BAR_H).
-  s_top_bar = layer_create(GRect(0, PROGRESS_H, s_win_w, TOP_BAR_H));
+  s_top_bar = layer_create(GRect(0, top_y, s_win_w, TOP_BAR_H));
   layer_set_update_proc(s_top_bar, top_bar_update);
   layer_add_child(root, s_top_bar);
 
   // Thin theme divider line between the top bar and the scrollable page.
-  s_divider = layer_create(GRect(0, TOP_BAR_H + PROGRESS_H, s_win_w, DIVIDER_H));
+  s_divider = layer_create(GRect(divider_x, divider_y, divider_w, DIVIDER_H));
   layer_set_update_proc(s_divider, divider_update);
   layer_add_child(root, s_divider);
 
   // Top bar: stream name in GOTHIC_18_BOLD (0.3.36: smaller than the
   // ROBOTO_CONDENSED_21 of the overhaul) in theme_fg (white on the black
   // crown in dark, black on white in light).
-  s_top_text = text_layer_create(GRect(4, PROGRESS_H, s_win_w - SIDEBAR_W - 8, TOP_BAR_H));
+  s_top_text = text_layer_create(GRect(top_x, top_y, top_w, TOP_BAR_H));
   text_layer_set_font(s_top_text, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD));
   text_layer_set_text_alignment(s_top_text, GTextAlignmentLeft);
   text_layer_set_overflow_mode(s_top_text, GTextOverflowModeTrailingEllipsis);
@@ -2560,11 +2625,11 @@ static void timeline_window_load(Window *window) {
 
   // Progress line along the very top (y = 0..PROGRESS_H). The old position
   // dot is gone (0.3.35); the layer is exactly the bar height now.
-  s_prog_line = layer_create(GRect(0, 0, s_win_w, PROGRESS_H));
+  s_prog_line = layer_create(GRect(progress_x, progress_y, progress_w, PROGRESS_H));
   layer_set_update_proc(s_prog_line, progress_update);
   layer_add_child(root, s_prog_line);
 
-  s_status = text_layer_create(GRect(8, s_win_h / 2 - 30, s_win_w - 16, 48));
+  s_status = text_layer_create(GRect(status_x, s_win_h / 2 - 30, status_w, 48));
   text_layer_set_font(s_status, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD));
   text_layer_set_text_alignment(s_status, GTextAlignmentCenter);
   text_layer_set_overflow_mode(s_status, GTextOverflowModeWordWrap);
@@ -2579,7 +2644,7 @@ static void timeline_window_load(Window *window) {
   layer_set_update_proc(s_status_check, status_check_update);
   layer_add_child(root, s_status_check);
 
-  s_status_hint = text_layer_create(GRect(0, s_win_h / 2 + 24, s_win_w, 16));
+  s_status_hint = text_layer_create(GRect(status_x, s_win_h / 2 + 24, status_w, 16));
   text_layer_set_font(s_status_hint, fonts_get_system_font(FONT_KEY_GOTHIC_14));
   text_layer_set_text_alignment(s_status_hint, GTextAlignmentCenter);
   text_layer_set_overflow_mode(s_status_hint, GTextOverflowModeTrailingEllipsis);
@@ -2592,8 +2657,7 @@ static void timeline_window_load(Window *window) {
   // bar reaches the very top of the screen, drawn over the progress line,
   // the top bar and the header's right edge. The page area stays below the
   // top bar.
-  s_page_area = layer_create(GRect(0, TOP_BAR_H + PROGRESS_H + DIVIDER_H,
-                                   s_win_w, s_view_h));
+  s_page_area = layer_create(GRect(0, s_content_top, s_win_w, s_view_h));
   layer_add_child(root, s_page_area);
 
   // Grey "LONG" hint at the very bottom of the view: visible while the
@@ -2601,13 +2665,12 @@ static void timeline_window_load(Window *window) {
   // A ROOT child added AFTER the page area: the pages are built later and
   // would otherwise paint over it (the page roots stack on top of anything
   // added to the page area first).
-  s_end_bar = layer_create(GRect(0, TOP_BAR_H + PROGRESS_H + DIVIDER_H +
-                                     s_view_h - END_BAR_H,
+  s_end_bar = layer_create(GRect(0, s_content_top + s_view_h - END_BAR_H,
                                  s_win_w, END_BAR_H));
   layer_set_update_proc(s_end_bar, end_bar_update);
   layer_add_child(root, s_end_bar);
 
-  s_sidebar = layer_create(GRect(s_win_w - SIDEBAR_W, 0, SIDEBAR_W, s_win_h));
+  s_sidebar = layer_create(GRect(s_sidebar_x, s_sidebar_y, SIDEBAR_W, s_sidebar_h));
   layer_set_update_proc(s_sidebar, sidebar_update);
   layer_add_child(root, s_sidebar);
   s_clock_timer = app_timer_register(60000, clock_tick_cb, NULL);
@@ -3072,7 +3135,7 @@ void timeline_highlight_words_changed(void) {
   GFont gothic18 = fonts_get_system_font(FONT_KEY_GOTHIC_18);
   GFont gothic18b = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
   GFont gothic24b = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
-  int16_t text_w = (int16_t)(s_win_w - SIDEBAR_W - 8);
+  int16_t text_w = s_content_w;
   for (int i = 0; i < 2; i++) {
     Page *p = &s_pages[i];
     if (p->idx < 0 || p->idx >= s_count) {

@@ -59,6 +59,12 @@ enum {
 };
 static uint8_t s_dialog_glyph_type;
 
+#if defined(PBL_ROUND)
+static bool dialog_compact(void) {
+  return s_dialog_bg && layer_get_bounds(s_dialog_bg).size.w < 240;
+}
+#endif
+
 // ---------------------------------------------------------------------------
 // Menus / windows
 // ---------------------------------------------------------------------------
@@ -106,6 +112,32 @@ static GPath *s_icon_pin;
 static GPath *s_icon_star;
 static GPath *s_icon_folder;
 static GPath *s_icon_news;
+
+#if defined(PBL_ROUND)
+// Horizontal inset keeping round-screen content inside the bezel at the
+// narrowest row position the user reads (selected row and its neighbors).
+static int16_t round_side_margin(int16_t width) {
+  return (int16_t)((width * 12 + 50) / 100);
+}
+
+// Rows further from the vertical center sit on a narrower chord; on 260px
+// round watches widen their inset so the outer fully-visible row stays inside
+// the bezel too.
+static int16_t round_row_margin(const Layer *cell_layer, int16_t width) {
+  GRect r = layer_convert_rect_to_screen(cell_layer, layer_get_bounds(cell_layer));
+  int16_t dy = (int16_t)(r.origin.y + r.size.h / 2) - width / 2;
+  if (dy < 0) {
+    dy = -dy;
+  }
+  if (width >= 240 && dy > (width * 23 + 50) / 100) {
+    return (int16_t)((width * 18 + 50) / 100);
+  }
+  return round_side_margin(width);
+}
+#endif
+
+static void main_reload_menu(void);
+static uint16_t main_total_rows(void);
 
 // Pull-down gesture state (touch): s_pull_armed drives the 3-dot bar's
 // armed highlight in main_draw_row, so it lives with the other statics.
@@ -275,6 +307,21 @@ static void dialog_create(void) {
   s_dialog_color = GColorGreen;
   layer_add_child(root, s_dialog_bg);
 
+#if defined(PBL_ROUND)
+  // Round layout: the whole glyph + text block stays inside the bezel at
+  // the narrow top/bottom chords of the circle.
+  const int16_t side = round_side_margin(bounds.size.w);
+  const int16_t top = (bounds.size.h - 118) / 2;
+  s_dialog_glyph = layer_create(GRect(bounds.size.w / 2 - 14, top, 28, 28));
+  layer_set_update_proc(s_dialog_glyph, dialog_glyph_update_proc);
+  layer_add_child(s_dialog_bg, s_dialog_glyph);
+  s_dialog_check_path = gpath_create(&UI_CHECK_PATH_INFO);
+
+  s_dialog_text = text_layer_create(GRect(side, top + 34,
+                                          bounds.size.w - 2 * side, 84));
+  text_layer_set_font(s_dialog_text, fonts_get_system_font(
+      bounds.size.w >= 240 ? FONT_KEY_GOTHIC_28_BOLD : FONT_KEY_GOTHIC_24_BOLD));
+#else
   // White status glyph, centered horizontally just above the text block
   // (the text box sits 36 px below the glyph's top; both are centered as a
   // single composition on the colored sheet).
@@ -287,6 +334,7 @@ static void dialog_create(void) {
   s_dialog_text = text_layer_create(GRect(8, (bounds.size.h - 148) / 2 + 36,
                                           bounds.size.w - 16, 116));
   text_layer_set_font(s_dialog_text, fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD));
+#endif
   text_layer_set_text_alignment(s_dialog_text, GTextAlignmentCenter);
   text_layer_set_overflow_mode(s_dialog_text, GTextOverflowModeWordWrap);
   text_layer_set_background_color(s_dialog_text, GColorClear);
@@ -321,8 +369,13 @@ static void dialog_show_working(const char *text) {
   }
   s_dialog_final = false;
   s_dialog_glyph_type = DIALOG_GLYPH_NONE; // the pulsing label is the progress signal
+#if defined(PBL_ROUND)
+  text_layer_set_font(s_dialog_text, fonts_get_system_font(
+      dialog_compact() ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_28_BOLD));
+#else
   text_layer_set_font(s_dialog_text,
                       fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD));
+#endif
   snprintf(s_working_label, sizeof(s_working_label), "%s", text ? text : "");
   dialog_prepare(GColorGreen, s_working_label);
   s_pulse_phase = 3;
@@ -339,6 +392,15 @@ static void dialog_show_final(bool success, const char *text) {
   s_dialog_glyph_type = success ? DIALOG_GLYPH_CHECK : DIALOG_GLYPH_X;
   // Multiline results get the smaller font so all lines fit the dialog's
   // text area.
+#if defined(PBL_ROUND)
+  if (text && strchr(text, '\n')) {
+    text_layer_set_font(s_dialog_text, fonts_get_system_font(
+        dialog_compact() ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD));
+  } else {
+    text_layer_set_font(s_dialog_text, fonts_get_system_font(
+        dialog_compact() ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_28_BOLD));
+  }
+#else
   if (text && strchr(text, '\n')) {
     text_layer_set_font(s_dialog_text,
                         fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD));
@@ -346,6 +408,7 @@ static void dialog_show_final(bool success, const char *text) {
     text_layer_set_font(s_dialog_text,
                         fonts_get_system_font(FONT_KEY_GOTHIC_28_BOLD));
   }
+#endif
   dialog_prepare(success ? GColorGreen : GColorRed, text);
   if (!success) {
     vibes_double_pulse();
@@ -359,9 +422,14 @@ static void dialog_show_confirm_text(const char *text) {
     dialog_create();
   }
   s_dialog_glyph_type = DIALOG_GLYPH_QMARK;
-  // Multi-line question + hint stays readable at 24 bold under the glyph.
+  // Multi-line question + hint stays readable under the glyph.
+#if defined(PBL_ROUND)
+  text_layer_set_font(s_dialog_text, fonts_get_system_font(
+      dialog_compact() ? FONT_KEY_GOTHIC_18_BOLD : FONT_KEY_GOTHIC_24_BOLD));
+#else
   text_layer_set_font(s_dialog_text,
                       fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD));
+#endif
   snprintf(s_dialog_text_buf, sizeof(s_dialog_text_buf), "%s", text ? text : "");
   dialog_prepare(GColorOrange, s_dialog_text_buf);
   s_dialog_confirm = true;
@@ -460,7 +528,7 @@ void ui_tree_updated(void) {
   APP_LOG(APP_LOG_LEVEL_INFO, "startup: menu reload");
   splash_hide(); // the first fetch answered: the menu takes over
   if (s_main_menu) {
-    menu_layer_reload_data(s_main_menu);
+    main_reload_menu();
   }
   if (s_folder_menu) {
     menu_layer_reload_data(s_folder_menu);
@@ -468,6 +536,28 @@ void ui_tree_updated(void) {
   if (s_dialog_active) {
     dialog_dismiss_cb(NULL);
   }
+}
+
+static void main_reload_menu(void) {
+  if (!s_main_menu) {
+    return;
+  }
+#if defined(PBL_ROUND)
+  // Round MenuLayer may reset the selected row to 0 on reload; keep the
+  // user's row (or the first tree row when row 0 is the top strip).
+  MenuIndex sel = menu_layer_get_selected_index(s_main_menu);
+  menu_layer_reload_data(s_main_menu);
+  if (sel.row == 0) {
+    sel.row = 1;
+  }
+  uint16_t total = main_total_rows();
+  if (total > 1 && sel.row >= total) {
+    sel.row = (uint16_t)(total - 1);
+  }
+  menu_layer_set_selected_index(s_main_menu, sel, MenuRowAlignCenter, false);
+#else
+  menu_layer_reload_data(s_main_menu);
+#endif
 }
 
 //! Apply accent/theme to every live window (launcher apply_accent/apply_theme).
@@ -556,7 +646,11 @@ static uint16_t main_get_num_rows(MenuLayer *menu_layer, uint16_t section_index,
 //! keep a comfortable touch target.
 static int16_t main_get_cell_height(MenuLayer *menu_layer, MenuIndex *cell_index,
                                     void *callback_context) {
+#if defined(PBL_ROUND)
+  return cell_index->row == 0 ? 15 : 40;
+#else
   return cell_index->row == 0 ? 18 : 46;
+#endif
 }
 
 //! Right-aligned unread badge as a filled accent pill (black count); on the
@@ -579,14 +673,14 @@ static int16_t badge_width(int32_t unread) {
 //! accent selection row the pill inverts (black pill, white count). `shift`
 //! moves it left when another element needs the badge's space.
 static void draw_badge(GContext *ctx, GRect b, int32_t unread, bool selected,
-                       int16_t shift) {
+                       int16_t shift, int16_t margin) {
   int16_t pw = badge_width(unread);
   if (pw <= 0) {
     return;
   }
   char num[12];
   snprintf(num, sizeof(num), "%ld", (long)unread);
-  GRect pill = GRect(b.size.w - 12 - pw - shift, (b.size.h - 16) / 2, pw, 16);
+  GRect pill = GRect(b.size.w - margin - pw - shift, (b.size.h - 16) / 2, pw, 16);
   graphics_context_set_fill_color(ctx, selected ? GColorBlack : s_accent);
   graphics_fill_rect(ctx, pill, 8, GCornersAll);
   graphics_context_set_text_color(ctx, selected ? GColorWhite : GColorBlack);
@@ -598,11 +692,17 @@ static void draw_badge(GContext *ctx, GRect b, int32_t unread, bool selected,
 //! Hairline group divider at the bottom of a menu row (muted color), inset
 //! 12 px so it clears the leading icon column — lines read as rhythm, not
 //! borders.
-static void draw_menu_divider(GContext *ctx, GRect b) {
+static void draw_menu_divider(GContext *ctx, GRect b, int16_t inset) {
   graphics_context_set_stroke_color(ctx, theme_muted());
   graphics_context_set_stroke_width(ctx, 1);
+#if defined(PBL_ROUND)
+  graphics_draw_line(ctx, GPoint(inset, b.size.h - 1),
+                     GPoint(b.size.w - inset, b.size.h - 1));
+#else
+  (void)inset;
   graphics_draw_line(ctx, GPoint(12, b.size.h - 1),
                      GPoint(b.size.w, b.size.h - 1));
+#endif
 }
 
 //! Leading nav icon: pin = Important (NULL node = the synthetic row), star =
@@ -665,6 +765,20 @@ static void draw_rss_fan(GContext *ctx, GPoint cc, GColor c, int16_t size) {
 //! a muted setup hint — the reader's all-caught-up styling on the root
 //! menu, instead of the stock two-line cell.
 static void draw_empty_state(GContext *ctx, GRect b, bool selected) {
+#if defined(PBL_ROUND)
+  const int16_t side = round_side_margin(b.size.w);
+  graphics_context_set_text_color(ctx, selected ? GColorBlack : theme_fg());
+  graphics_draw_text(ctx, "No feeds yet",
+                     fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                     GRect(side, (b.size.h - 40) / 2, b.size.w - 2 * side, 22),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  graphics_context_set_text_color(ctx, selected ? GColorBlack : theme_muted());
+  graphics_draw_text(ctx, "Open phone settings",
+                     fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                     GRect(side, (b.size.h - 40) / 2 + 22,
+                           b.size.w - 2 * side, 18),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+#else
   GColor ic = selected ? GColorBlack : s_accent;
   draw_rss_fan(ctx, GPoint(20, b.size.h / 2 + 6), ic, 9);
   graphics_context_set_text_color(ctx, selected ? GColorBlack : theme_fg());
@@ -677,6 +791,7 @@ static void draw_empty_state(GContext *ctx, GRect b, bool selected) {
                      fonts_get_system_font(FONT_KEY_GOTHIC_14),
                      GRect(34, 24, b.size.w - 40, 16),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+#endif
 }
 
 // ---------------------------------------------------------------------------
@@ -790,9 +905,15 @@ static void main_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cel
     int16_t cx = bounds.size.w / 2;
     int16_t cy = bounds.size.h / 2;
     graphics_context_set_fill_color(ctx, armed ? GColorBlack : s_accent);
+#if defined(PBL_ROUND)
+    for (int i = -1; i <= 1; i++) {
+      graphics_fill_circle(ctx, GPoint(cx + i * 6, cy), 2);
+    }
+#else
     for (int i = -1; i <= 1; i++) {
       graphics_fill_circle(ctx, GPoint(cx + i * 8, cy), 3);
     }
+#endif
     return;
   }
 
@@ -807,6 +928,13 @@ static void main_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cel
   int tree_row = root_data_to_tree(row - 1);
   GRect b = layer_get_bounds(cell_layer);
   bool selected = menu_layer_is_index_selected(s_main_menu, (MenuIndex *)cell_index);
+#if defined(PBL_ROUND)
+  const int16_t base_x = round_row_margin(cell_layer, b.size.w);
+  const int16_t right_margin = base_x;
+#else
+  const int16_t base_x = 8;
+  const int16_t right_margin = 12;
+#endif
 
   // Row background: accent when selected, theme otherwise.
   graphics_context_set_fill_color(ctx, selected ? s_accent : theme_bg());
@@ -814,7 +942,7 @@ static void main_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cel
 
   // tree_row < 0 is the synthetic Important row (pin icon, no badge).
   const FeedNode *node = tree_row >= 0 ? tree_root_node(tree_row) : NULL;
-  int16_t text_x = draw_nav_icon(ctx, node, 8, b.size.h / 2,
+  int16_t text_x = draw_nav_icon(ctx, node, base_x, b.size.h / 2,
                                  selected ? GColorBlack : theme_fg(),
                                  selected ? s_accent : theme_bg());
 
@@ -822,21 +950,35 @@ static void main_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cel
   if (node) {
     label = node->name[0] ? node->name : node->id;
   }
+#if defined(PBL_ROUND)
+  int16_t text_right = b.size.w - right_margin;
+  if (node) {
+    int16_t pw = badge_width(node->unread);
+    if (pw > 0) {
+      text_right -= pw + 4;
+    }
+  }
+  int16_t title_w = text_right - text_x - 4;
+  if (title_w < 0) {
+    title_w = 0;
+  }
+#else
+  int16_t title_w = b.size.w - text_x - 38;
+#endif
   graphics_context_set_text_color(ctx, selected ? GColorBlack : theme_fg());
   graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(text_x, (b.size.h - 22) / 2,
-                           b.size.w - text_x - 38, 22),
+                     GRect(text_x, (b.size.h - 22) / 2, title_w, 22),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
   if (node) {
-    draw_badge(ctx, b, node->unread, selected, 0);
+    draw_badge(ctx, b, node->unread, selected, 0, right_margin);
   }
 
   // Group dividers: below "All unread" and below the Important row (the
   // specials end there; the folder/feed area starts underneath).
   if ((node && node->kind == 0 &&
        strcmp(node->id, READING_LIST_STREAM) == 0) || tree_row < 0) {
-    draw_menu_divider(ctx, b);
+    draw_menu_divider(ctx, b, right_margin);
   }
 }
 
@@ -1141,7 +1283,7 @@ static void pull_disarm(void) {
 #endif // touch-capable platforms
 
 static void main_window_appear(Window *window) {
-  menu_layer_reload_data(s_main_menu); // badges may have changed underneath
+  main_reload_menu(); // badges may have changed underneath
 #if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
   pull_arm();
 #endif
@@ -1175,7 +1317,11 @@ static uint16_t folder_get_num_rows(MenuLayer *menu_layer, uint16_t section_inde
 
 static int16_t folder_get_cell_height(MenuLayer *menu_layer, MenuIndex *cell_index,
                                       void *callback_context) {
+#if defined(PBL_ROUND)
+  return 40;
+#else
   return 46;
+#endif
 }
 
 static void folder_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cell_index,
@@ -1204,21 +1350,40 @@ static void folder_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *c
     label = node->name[0] ? node->name : node->id;
     unread = node->unread;
   }
-  int16_t text_x = draw_nav_icon(ctx, node, 8, b.size.h / 2,
+#if defined(PBL_ROUND)
+  const int16_t base_x = round_row_margin(cell_layer, b.size.w);
+  const int16_t right_margin = base_x;
+#else
+  const int16_t base_x = 8;
+  const int16_t right_margin = 12;
+#endif
+  int16_t text_x = draw_nav_icon(ctx, node, base_x, b.size.h / 2,
                                  selected ? GColorBlack : theme_fg(),
                                  selected ? s_accent : theme_bg());
 
+#if defined(PBL_ROUND)
+  int16_t text_right = b.size.w - right_margin;
+  int16_t pw = badge_width(unread);
+  if (pw > 0) {
+    text_right -= pw + 4;
+  }
+  int16_t title_w = text_right - text_x - 4;
+  if (title_w < 0) {
+    title_w = 0;
+  }
+#else
+  int16_t title_w = b.size.w - text_x - 38;
+#endif
   graphics_context_set_text_color(ctx, selected ? GColorBlack : theme_fg());
   graphics_draw_text(ctx, label, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(text_x, (b.size.h - 22) / 2,
-                           b.size.w - text_x - 38, 22),
+                     GRect(text_x, (b.size.h - 22) / 2, title_w, 22),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
-  draw_badge(ctx, b, unread, selected, 0);
+  draw_badge(ctx, b, unread, selected, 0, right_margin);
 
   // Group divider below "All articles" (the folder/feed rows start after).
   if (cell_index->row == 0) {
-    draw_menu_divider(ctx, b);
+    draw_menu_divider(ctx, b, right_margin);
   }
 }
 
@@ -1284,7 +1449,13 @@ static void folder_window_unload(Window *window) {
 }
 
 static void folder_window_appear(Window *window) {
+#if defined(PBL_ROUND)
+  MenuIndex sel = menu_layer_get_selected_index(s_folder_menu);
+  menu_layer_reload_data(s_folder_menu);
+  menu_layer_set_selected_index(s_folder_menu, sel, MenuRowAlignCenter, false);
+#else
   menu_layer_reload_data(s_folder_menu); // badges may have changed underneath
+#endif
 }
 
 //! Fresh window per push (nested folders would collide on one instance).
@@ -1320,38 +1491,61 @@ static uint16_t sub_get_num_rows(MenuLayer *menu_layer, uint16_t section_index,
 
 static int16_t sub_get_cell_height(MenuLayer *menu_layer, MenuIndex *cell_index,
                                    void *callback_context) {
+#if defined(PBL_ROUND)
+  return 40;
+#else
   return 46; // uniform row rhythm with the root/folder menus (P8)
+#endif
 }
 
 static void sub_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cell_index,
                          void *callback_context) {
+  const char *title;
+  const char *sub;
   if (cell_index->row == 0) {
-    menu_cell_basic_draw(ctx, cell_layer, "Refresh",
-                         "Reload feeds from the server", NULL);
+    title = "Refresh";
+    sub = "Reload feeds from the server";
   } else if (cell_index->row == 1) {
-    menu_cell_basic_draw(ctx, cell_layer, "Mark all read",
-                         "All articles in every feed", NULL);
+    title = "Mark all read";
+    sub = "All articles in every feed";
   } else if (cell_index->row == 2) {
     // Auto-mark mode: subtitle shows the current mode label.
-    const char *mode = mark_mode() >= MARK_NEVER && mark_mode() < MARK_MODE_COUNT
-                           ? s_mark_mode_labels[mark_mode()]
-                           : "?";
-    menu_cell_basic_draw(ctx, cell_layer, "Auto mark read", mode, NULL);
+    title = "Auto mark read";
+    sub = mark_mode() >= MARK_NEVER && mark_mode() < MARK_MODE_COUNT
+              ? s_mark_mode_labels[mark_mode()]
+              : "?";
   } else if (cell_index->row == 3) {
-    menu_cell_basic_draw(ctx, cell_layer, "Unread only",
-                         s_unread_only ? "ON" : "OFF", NULL);
+    title = "Unread only";
+    sub = s_unread_only ? "ON" : "OFF";
   } else if (cell_index->row == 4) {
-    const char *mode = (s_theme >= THEME_SYSTEM && s_theme <= THEME_LIGHT)
-                           ? theme_mode_labels[s_theme]
-                           : "?";
-    menu_cell_basic_draw(ctx, cell_layer, "Theme", mode, NULL);
+    title = "Theme";
+    sub = (s_theme >= THEME_SYSTEM && s_theme <= THEME_LIGHT)
+              ? theme_mode_labels[s_theme]
+              : "?";
   } else if (cell_index->row == 5) {
-    menu_cell_basic_draw(ctx, cell_layer, "Important row",
-                         s_important ? "ON" : "OFF", NULL);
+    title = "Important row";
+    sub = s_important ? "ON" : "OFF";
   } else {
-    menu_cell_basic_draw(ctx, cell_layer, "Progress line",
-                         s_progress ? "ON" : "OFF", NULL);
+    title = "Progress line";
+    sub = s_progress ? "ON" : "OFF";
   }
+#if defined(PBL_ROUND)
+  GRect b = layer_get_bounds(cell_layer);
+  bool selected = menu_layer_is_index_selected(s_sub_menu, (MenuIndex *)cell_index);
+  const int16_t side = round_row_margin(cell_layer, b.size.w);
+  graphics_context_set_fill_color(ctx, selected ? s_accent : theme_bg());
+  graphics_fill_rect(ctx, b, 0, GCornerNone);
+  graphics_context_set_text_color(ctx, selected ? GColorBlack : theme_fg());
+  graphics_draw_text(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                     GRect(side, 1, b.size.w - 2 * side, 22),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  graphics_context_set_text_color(ctx, selected ? GColorBlack : theme_muted());
+  graphics_draw_text(ctx, sub, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                     GRect(side, 21, b.size.w - 2 * side, 18),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+#else
+  menu_cell_basic_draw(ctx, cell_layer, title, sub, NULL);
+#endif
 }
 
 static void sub_select_cb(MenuLayer *menu_layer, MenuIndex *cell_index,
@@ -1445,7 +1639,11 @@ static uint16_t mode_get_num_rows(MenuLayer *menu_layer, uint16_t section_index,
 
 static int16_t mode_get_cell_height(MenuLayer *menu_layer, MenuIndex *cell_index,
                                     void *callback_context) {
+#if defined(PBL_ROUND)
+  return 40;
+#else
   return 46; // uniform row rhythm with the root/folder menus (P8)
+#endif
 }
 
 static void mode_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cell_index,
@@ -1457,15 +1655,25 @@ static void mode_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cel
   graphics_context_set_fill_color(ctx, selected ? s_accent : theme_bg());
   graphics_fill_rect(ctx, b, 0, GCornerNone);
 
+#if defined(PBL_ROUND)
+  const int16_t side = round_row_margin(cell_layer, b.size.w);
+  const int16_t text_x = side;
+  const int16_t text_w = b.size.w - 2 * side - 20;
+  const int16_t check_x = b.size.w - side - 12;
+#else
+  const int16_t text_x = 8;
+  const int16_t text_w = b.size.w - 40;
+  const int16_t check_x = b.size.w - 22;
+#endif
   graphics_context_set_text_color(ctx, selected ? GColorBlack : theme_fg());
   graphics_draw_text(ctx, s_mark_mode_labels[cell_index->row],
                      fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(8, (b.size.h - 22) / 2, b.size.w - 40, 22),
+                     GRect(text_x, (b.size.h - 22) / 2, text_w, 22),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 
   if (current) {
     // Checkmark on the active mode (drawn in the inverted row color).
-    GPoint mid = GPoint(b.size.w - 22, b.size.h / 2);
+    GPoint mid = GPoint(check_x, b.size.h / 2);
     graphics_context_set_stroke_color(ctx, selected ? GColorBlack : s_accent);
     graphics_draw_line(ctx, GPoint(mid.x - 5, mid.y + 1), GPoint(mid.x - 1, mid.y + 5));
     graphics_draw_line(ctx, GPoint(mid.x - 1, mid.y + 5), GPoint(mid.x + 6, mid.y - 3));
@@ -1535,18 +1743,35 @@ static uint16_t ctx_get_num_rows(MenuLayer *menu_layer, uint16_t section_index,
 
 static int16_t ctx_get_cell_height(MenuLayer *menu_layer, MenuIndex *cell_index,
                                    void *callback_context) {
+#if defined(PBL_ROUND)
+  return 40;
+#else
   return 46; // uniform row rhythm with the root/folder menus (P8)
+#endif
 }
 
 static void ctx_draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *cell_index,
                          void *callback_context) {
-  if (cell_index->row == 0) {
-    menu_cell_basic_draw(ctx, cell_layer, "Mark all read",
-                         "Mark every article in this feed", NULL);
-  } else {
-    menu_cell_basic_draw(ctx, cell_layer, "Refresh",
-                         "Re-fetch this feed", NULL);
-  }
+  const char *title = cell_index->row == 0 ? "Mark all read" : "Refresh";
+  const char *sub = cell_index->row == 0 ? "Mark every article in this feed"
+                                         : "Re-fetch this feed";
+#if defined(PBL_ROUND)
+  GRect b = layer_get_bounds(cell_layer);
+  bool selected = menu_layer_is_index_selected(s_ctx_menu, (MenuIndex *)cell_index);
+  const int16_t side = round_row_margin(cell_layer, b.size.w);
+  graphics_context_set_fill_color(ctx, selected ? s_accent : theme_bg());
+  graphics_fill_rect(ctx, b, 0, GCornerNone);
+  graphics_context_set_text_color(ctx, selected ? GColorBlack : theme_fg());
+  graphics_draw_text(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                     GRect(side, 1, b.size.w - 2 * side, 22),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  graphics_context_set_text_color(ctx, selected ? GColorBlack : theme_muted());
+  graphics_draw_text(ctx, sub, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                     GRect(side, 21, b.size.w - 2 * side, 18),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+#else
+  menu_cell_basic_draw(ctx, cell_layer, title, sub, NULL);
+#endif
 }
 
 static void ctx_select_cb(MenuLayer *menu_layer, MenuIndex *cell_index,
