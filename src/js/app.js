@@ -204,14 +204,20 @@ function makeClient() {
  * @param {number} code 0 = success, nonzero = failure
  * @param {string} text
  */
-function sendResult(code, text) {
+function sendResult(code, text, done) {
   var dict = {};
   dict.ResultCode = code;
   dict.ResultText = text;
   Pebble.sendAppMessage(dict, function () {
     console.log('sendResult: ' + code + ' ' + text);
+    if (done) {
+      done();
+    }
   }, function (err) {
     console.log('sendResult: failed to deliver (' + code + '): ' + JSON.stringify(err));
+    if (done) {
+      done();
+    }
   });
 }
 
@@ -257,8 +263,11 @@ function treeFlow() {
         sendResult(err.code, err.text);
         return;
       }
-      sendResult(0, 'OK');
-      sendTreeNodes(nodes, generation);
+      // Wait for the ResultCode ack before streaming the tree: back-to-back
+      // AppMessages without an ack race on emery and fault the watch app.
+      sendResult(0, 'OK', function () {
+        sendTreeNodes(nodes, generation);
+      });
     });
   });
 }

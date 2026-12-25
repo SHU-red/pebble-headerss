@@ -76,9 +76,9 @@ contents, edit-tag and mark-all-as-read.
 
 Known emulator quirk: the first `FetchTree` AppMessage can be sent before
 `JS ready` and dropped. If the screen stays on "Fetching Feeds...", press
-`up` then `select` to run **Refresh** once. On `emery` with SDK 4.33.1 the
-live tree refresh faults on a clean baseline too (not caused by the round
-work); a cached launch shows the menus/reader for visual screenshots.
+`up` then `select` to run **Refresh** once. Keep dialog text copied into the
+static buffer (the AppMessage stack frame is reused for the next tree
+message) and wait for the ResultCode ack before streaming the tree.
 
 ### QEMU tips
 

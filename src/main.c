@@ -357,8 +357,15 @@ static void dialog_prepare(GColor color, const char *text) {
   if (s_dialog_glyph) {
     layer_mark_dirty(s_dialog_glyph);
   }
+  // Copy out of the caller's stack/inbox buffer: TextLayer keeps the pointer
+  // until the next draw, and the AppMessage callback reuses its stack frame
+  // for the next tree message.
+  if (text != s_dialog_text_buf) {
+    snprintf(s_dialog_text_buf, sizeof(s_dialog_text_buf), "%s",
+             text ? text : "");
+  }
   text_layer_set_text_color(s_dialog_text, GColorWhite);
-  text_layer_set_text(s_dialog_text, text);
+  text_layer_set_text(s_dialog_text, s_dialog_text_buf);
   vibes_short_pulse();
 }
 
